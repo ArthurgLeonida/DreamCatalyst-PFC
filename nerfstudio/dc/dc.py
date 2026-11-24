@@ -15,11 +15,10 @@ the paper. One ``DC.__call__`` is one editing iteration on one view:
        M      = max(S * A, min(S, S_src)), plus optional voxel-cache support
   3. Amplification of the target prediction only: adaptive TAG and scheduled STG.
   4. Gradient = w_DDS * M * (eps_tgt - eps_src)                (localized DDS)
-              + e^t * (psi + w_out (1 - s)(1 - S_src)) * (z - z_src)  (preservation)
+              + e^t * (psi + w_out (1 - s)(1 - P)) * (z - z_src)      (preservation)
               + latent-mean anchor.
-     The optional outside_mask_anchor_edit_release (off in every evaluated
-     config) replaces S_src in the preservation term by max(S_src, M before the
-     voxel cache).
+     P = max(S_src, M before the voxel cache) with outside_mask_anchor_edit_release
+     (on in the final configuration, set in method_config.py), or S_src with it off.
 
 Every extension can be switched off in method_config.py, which reproduces
 upstream DreamCatalyst (the "dc baseline" values listed there).
@@ -136,10 +135,12 @@ class DCConfig:
     # ------------------------------------------------------------------
     # Extra preservation outside S_src, attenuated by (1 - s). 0.0 disables it.
     outside_mask_anchor_weight: float = 0.25
-    # Optional, off in every evaluated config: weight that anchor with
-    # max(S_src, M_internal) instead of S_src, so it is released at least as much
-    # as the pre-cache edit mask drives the edit. It then no longer holds against
-    # drift that the attention mask confirms. Needs the attention mask.
+    # Edit release, on in the final configuration (method_config.py sets it; the
+    # default stays off so configs without the attention mask still validate):
+    # weight that anchor with max(S_src, M_internal) instead of S_src, so it is
+    # released at least as much as the pre-cache edit mask drives the edit. It
+    # then no longer holds against drift that the attention mask confirms.
+    # Needs the attention mask.
     outside_mask_anchor_edit_release: bool = False
     # Per-channel latent-mean anchor. 0.0 disables it.
     latent_mean_anchor_weight: float = 0.005
@@ -417,10 +418,11 @@ class DC(object):
         stormtrooper's hands). The floor min(S, S_src) lifts that veto exactly
         where both instruction masks mark the region. M never exceeds S.
 
-        The anchor's mask P is S_src. With the optional edit release it is
-        max(S_src, internal), which equals max(S_src, S * A): it departs from
+        The anchor's mask P is max(S_src, internal) with the edit release (the
+        final configuration), which equals max(S_src, S * A): it departs from
         S_src only where attention confirms more edit than S_src marks, and
         it is taken before the cache, so the cache never releases the anchor.
+        With the release off, P is S_src.
         """
         self_mask, self_mask_raw = self._target_instruction_mask(target_relevance, current_spot)
         source_mask = self._source_instruction_mask(src_x0, src_encoded, current_spot)

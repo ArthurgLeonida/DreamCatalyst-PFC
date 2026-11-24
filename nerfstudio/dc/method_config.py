@@ -3,8 +3,8 @@
 DC_CUSTOM_PARAMS   -> DCConfig (nerfstudio/dc/dc.py): guidance, localization, preservation.
 VOXEL_CACHE_PARAMS -> DCPipelineConfig (dc_pipeline.py): the 3D voxel cache (Part 2).
 
-As committed, this is the final 3D configuration. The other two evaluated
-configurations change only the values below:
+As committed, this is the final 3D configuration (the paper's, 12 edits). The
+other two evaluated configurations change only the values below:
 
   2D (Part 1, no voxel cache):
       mask_voxel_cache_enabled=False
@@ -14,21 +14,18 @@ configurations change only the values below:
       cross_attention_mask_enabled=False, latent_mean_anchor_weight=0.0,
       eta_tag=1.0, stg_scale=0.0, mask_voxel_cache_enabled=False
       (with every localization switch off no mask is built, so the remaining
-      mask settings are inert)
+      mask settings, including outside_mask_anchor_edit_release, are inert)
 
-One optional variant is implemented (off in all three). It was used only after
-the main evaluation, for three additional edits (sunglasses, Spider-Man, skull
-bear) and one Batman re-run, and never compared with the fixed anchor on the
-same edit:
-
-  Edit-release anchor:
-      outside_mask_anchor_edit_release=True (requires cross_attention_mask_enabled)
-      The outside-mask anchor is weighted by 1 - max(S_src, M_internal)
-      instead of 1 - S_src, so it is released at least as much as the
-      pre-cache edit mask drives the edit, and shapes the edit adds (a
-      helmet) stop fighting it. The price: drift that A confirms also
-      releases it, so the brake is no longer fixed per view. The cache still
-      cannot release it.
+Preservation anchor (outside_mask_anchor_edit_release=True, the final config):
+    The outside-mask anchor is weighted by 1 - P with P = max(S_src, M_internal)
+    = max(S_src, S * A), M_internal being the edit mask before the voxel cache.
+    It is released at least as much as the pre-cache edit mask drives the edit,
+    so shapes the edit adds (a helmet) stop fighting it, but only where the
+    cross-attention mask confirms the edit: drift that A does not confirm cannot
+    release it, and the cache never does. Requires cross_attention_mask_enabled.
+    With outside_mask_anchor_edit_release=False, P = S_src (fixed per view):
+    the anchor of the first IEEE Access submission (9 edits), kept for that
+    record and not part of the three configurations above.
 
 Nothing is tuned per scene. In particular mask_voxel_cache_max_variance is one
 global value for every scene and edit. That is a stated limitation: it is the
@@ -70,8 +67,8 @@ DC_CUSTOM_PARAMS = dict(
     # Preservation: what stays like the source
     # ---------------------------------------------------------------------
     psi=0.075,                               # DreamCatalyst preservation weight (upstream)
-    outside_mask_anchor_weight=0.25,         # extra weight outside S_src, times (1 - s)
-    outside_mask_anchor_edit_release=False,  # optional (see header): anchor mask max(S_src, M_internal)
+    outside_mask_anchor_weight=0.25,         # extra weight outside P, times (1 - s)
+    outside_mask_anchor_edit_release=True,   # P = max(S_src, M_internal); False: P = S_src (see header)
     latent_mean_anchor_weight=0.005,         # per-channel latent-mean anchor
 )
 

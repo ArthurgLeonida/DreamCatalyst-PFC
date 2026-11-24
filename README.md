@@ -10,39 +10,39 @@ Text-driven 3D scene editing built on top of **DreamCatalyst** (DDS-based score 
 
 The work is organized as **two independent contributions** sharing one repository:
 
-- **Part 1 — Guidance, localization and preservation.** One universal configuration, applied unchanged to every scene: adaptive asymmetric TAG, STG with a bump schedule, an edit mask built from the instruction contrast and cross-attention with an agreement floor, source-blended localization, a background anchor weighted by a fixed source-side mask, and a latent-mean anchor. No per-scene tuning, keyword lists or precomputed segmentation.
+- **Part 1 — Guidance, localization and preservation.** One universal configuration, applied unchanged to every scene: adaptive asymmetric TAG, STG with a bump schedule, an edit mask built from the instruction contrast and cross-attention with an agreement floor, source-blended localization, a background anchor built on a fixed source-side mask and released only where cross-attention confirms the edit, and a latent-mean anchor. No per-scene tuning, keyword lists or precomputed segmentation.
 - **Part 2 — 3D voxel cache.** An optional non-parametric world-space voxel grid that aggregates the per-view edit evidence across cameras and returns it to later views. Layered on top of the Part 1 configuration with every other value unchanged. See [`docs/VoxelCacheExplained.md`](docs/VoxelCacheExplained.md).
 
 A short write-up of the method and results is in [`research_summary.pdf`](research_summary.pdf).
 
 ## Results at a glance
 
-Final configuration (code since 2026-10-13), **9 edits on 6 scenes**, **3 runs per configuration**, mean over edits, NVIDIA H100, guidance scales pinned at the DreamCatalyst values (`7.5` text, `1.5` image). A per-edit difference counts only when it exceeds the combined run spread `sqrt(σ_A² + σ_B²)`; the count columns give the number of edits on which each side is better, with the number beyond that spread in parentheses.
+Final configuration (`method_config.py` as committed), **12 edits on 6 scenes**, **3 runs per configuration**, mean over edits, NVIDIA H100, guidance scales pinned at the DreamCatalyst values (`7.5` text, `1.5` image). A per-edit difference counts only when it exceeds the combined run spread `sqrt(σ_A² + σ_B²)`; the count columns give the number of edits on which each side is better, with the number beyond that spread in parentheses.
 
-Edits: face → Tolkien elf, face → skull, fangzhou → knight helmet, yuseung → Batman, yuseung → Joker, person → clown, person → stormtrooper, bear statue → panda, red velvet cake → chocolate cake (CO3D).
+Edits: face → Tolkien elf, face → skull, fangzhou → knight helmet, yuseung → Batman, yuseung → Joker, yuseung → Spider-Man, person → clown, person → stormtrooper, person → sunglasses, bear statue → panda, bear statue → skull bear, red velvet cake → chocolate cake (CO3D).
 
 **Part 1 — DreamCatalyst → universal configuration (2D)**
 
 | Metric | DreamCatalyst | Proposed | Proposed better | DreamCatalyst better |
 |---|---|---|---|---|
-| CLIP-dir ↑ (editability) | 0.158 | 0.160 | 5 (3) | 4 (1) |
-| CLIP-I ↑ | 0.677 | 0.710 | 8 (7) | 1 (1) |
-| SSIM ↑ | 0.818 | 0.860 | 9 (9) | 0 |
-| LPIPS ↓ | 0.289 | 0.233 | 9 (9) | 0 |
-| MV-cos ↑ | 0.923 | 0.925 | 5 (3) | 4 (2) |
-| CLIP-dir-local ↑ (in the edit region) | 0.174 | 0.173 | 5 (5) | 4 (3) |
-| CLIP-dir-bg → 0 (background leakage) | 0.001 | −0.001 | 5 (2) | 4 (0) |
-| Edit localization ratio ↑ | 0.660 | 0.694 | 7 (6) | 2 (2) |
-| Background LPIPS ↓ | 0.169 | 0.131 | 9 (9) | 0 |
-| Background PSNR ↑ (dB) | 25.07 | 28.86 | 9 (8) | 0 |
+| CLIP-dir ↑ (editability) | 0.143 | 0.147 | 8 (5) | 4 (2) |
+| CLIP-I ↑ | 0.702 | 0.726 | 9 (7) | 3 (1) |
+| SSIM ↑ | 0.825 | 0.860 | 12 (12) | 0 |
+| LPIPS ↓ | 0.279 | 0.233 | 12 (12) | 0 |
+| MV-cos ↑ | 0.920 | 0.923 | 8 (4) | 4 (3) |
+| CLIP-dir-local ↑ (in the edit region) | 0.161 | 0.164 | 10 (9) | 2 (2) |
+| CLIP-dir-bg → 0 (background leakage) | −0.005 | −0.003 | 7 (3) | 5 (1) |
+| Edit localization ratio ↑ | 0.649 | 0.686 | 10 (9) | 2 (2) |
+| Background LPIPS ↓ | 0.162 | 0.130 | 12 (12) | 0 |
+| Background PSNR ↑ (dB) | 24.96 | 28.67 | 12 (11) | 0 |
 
-Headline: **better preservation at unchanged whole-image editability.** SSIM, LPIPS and background LPIPS improve on all nine edits beyond the run spread, background PSNR rises by 3.8 dB, and the mean change outside the edit region falls by 44%, while CLIP-direction is tied (0.158 vs 0.160). Restricted to the edit region, editability rises on five edits and falls on four (bear, cake, clown, fangzhou), where the baseline changes the edit region more.
+Headline: **better preservation at unchanged whole-image editability.** SSIM, LPIPS and background LPIPS improve on all twelve edits beyond the run spread, background PSNR rises by 3.7 dB, and the mean change outside the edit region falls by 41%, while CLIP-direction is similar (0.143 vs 0.147). Restricted to the edit region, editability rises on ten edits and falls on two (clown, cake), where the baseline changes the edit region more.
 
 **Part 2 — 2D configuration → + voxel cache (3D)**
 
-The cache is **metric-neutral in aggregate**: every mean changes by less than the typical run-to-run spread (SSIM 0.860 and `EditMaskVariance_3D` 0.018 with and without it, CLIP-dir 0.160 → 0.159). Of the 99 per-edit comparisons (11 metrics × 9 edits), 19 exceed the run spread, 11 in favour of the cache (six on stormtrooper) and 8 against (three on clown). Its visible effect is qualitative and cross-view: on the Batman edit without the cache the hands are gloved in one view and bare in another; with the cache they are gloved in both (one run).
+The cache is **neutral**: every mean changes by less than the combined run spread (SSIM 0.860 → 0.861, CLIP-dir 0.147 → 0.149, `EditMaskVariance_3D` 0.018 → 0.019). Of the 132 per-edit comparisons (11 metrics × 12 edits), 19 exceed the run spread, 13 in favour of the cache (five on clown) and 6 against (three on sunglasses). In the six edits rendered in two views, it removes no visible cross-view difference.
 
-The undergraduate monograph reports an earlier configuration (8 edits on 5 scenes) that this code no longer reproduces; the numbers above are those of the final configuration. Three further edits (sunglasses, Spider-Man, skull bear) were run later with the optional edit-release anchor (see [Preservation](#preservation-what-stays-like-the-source)); they are not part of these means.
+The undergraduate monograph and the first IEEE Access submission (9 edits) used earlier configurations; the numbers above are those of the final one. The fixed anchor of that submission is `outside_mask_anchor_edit_release=False` with every other value unchanged.
 
 ## Pipeline
 
@@ -159,10 +159,8 @@ One iteration edits one view, in this order:
 | Mechanism | Definition | Settings |
 |---|---|---|
 | DreamCatalyst term | `e^t · ψ · (x₀ − x₀_src)` (upstream). | `psi=0.075` |
-| Outside-mask anchor (aligned with RoMaP) | `ψ_eff = ψ + w_out · (1 − s) · (1 − S_src)`. Weighted by the fixed source-side mask, so neither accidental drift nor the voxel cache can relax the restoring force. | `outside_mask_anchor_weight=0.25` |
+| Outside-mask anchor (aligned with RoMaP) | `ψ_eff = ψ + w_out · (1 − s) · (1 − P)`, `P = max(S_src, S·A)` (the edit mask before the voxel cache, floored by the source-side mask). Shapes the edit adds (a helmet) stop fighting the anchor, but only where attention confirms the edit: drift that attention does not confirm, and the voxel cache, cannot relax it. With the release off, `P = S_src` (fixed per view). | `outside_mask_anchor_weight=0.25`, `outside_mask_anchor_edit_release=True` |
 | Latent-mean anchor (aligned with Piva, Stable Score Distillation) | Adds `λ · (mean(x₀) − mean(x₀_src))` per latent channel, against the slow brightness and saturation drift that TAG causes. | `latent_mean_anchor_weight=0.005` |
-| Edit-release anchor (optional, off by default) | Weights the outside-mask anchor by `1 − max(S_src, S·A)` instead of `1 − S_src`, so shapes the edit adds (a helmet) stop fighting the anchor. The anchor is then no longer fixed per view: drift that attention confirms can relax it. Requires the cross-attention mask. | `outside_mask_anchor_edit_release=False` |
-
 ### 3D voxel cache (Part 2)
 
 A 64³ world-space grid, bounded by the points the field renders during the first 50 edit steps, stores the instruction contrast of every latent pixel (normalized per frame by its 0.95 quantile) at its backprojected surface point, using only rays whose accumulation exceeds 0.5. Each voxel keeps an EMA mean (`β = 1 − 1/(0.5 · N_cam)`), an exponentially weighted cross-view variance (newest-view weight 0.2, updated once per view), its distinct-view count and the spread of its viewing directions. Later views read it back with observed-weighted trilinear interpolation, stretch the read to [0, 1], and add support to `M` through a positive-only fusion:
@@ -185,7 +183,7 @@ The code reproduces exactly three configurations; nothing is tuned per scene.
 | 2D (Part 1) | `mask_voxel_cache_enabled=False` |
 | DreamCatalyst baseline | `source_blend_localization_enabled=False`, `outside_mask_anchor_weight=0.0`, `cross_attention_mask_enabled=False`, `latent_mean_anchor_weight=0.0`, `eta_tag=1.0`, `stg_scale=0.0`, `mask_voxel_cache_enabled=False` |
 
-The optional edit-release anchor (`outside_mask_anchor_edit_release=True`) is off in all three and can be switched on in the 2D or 3D configuration.
+The edit release of the outside-mask anchor (`outside_mask_anchor_edit_release=True`) is on in the 2D and 3D configurations and inert in the baseline, where the anchor weight is 0.
 
 Mechanisms tried and removed during development (Perp-Neg, a scheduled cross-attention weight, a self-mask built from the DDS delta, a camera-count EMA, contested-region suppression, a peak-held variance latch, among others) are no longer in the code. The screening that selected the final masks is recorded in [`docs/LocalizationAblations.md`](docs/LocalizationAblations.md).
 
