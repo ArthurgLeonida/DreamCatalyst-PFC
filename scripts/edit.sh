@@ -9,6 +9,9 @@ set -euo pipefail
 #   DC_DEVICE  device of the diffusion model (default cuda:0, the NeRF's own GPU).
 #              DC_DEVICE=cuda:1 splits one run over two GPUs: NeRF on the first
 #              visible one, diffusion model on the second.
+#   EXTRA_ARGS extra ns-train options, separated by spaces, that override
+#              method_config.py for this run only, e.g.
+#              EXTRA_ARGS="--pipeline.dc.psi 0.15"
 #
 # Method knobs live in:
 #   nerfstudio/dc/method_config.py
@@ -29,6 +32,7 @@ EVAL_AFTER_EDIT="${EVAL_AFTER_EDIT:-1}"
 EVAL_DEVICE="${EVAL_DEVICE:-cuda}"
 SEED="${SEED:-42}"
 DC_DEVICE="${DC_DEVICE:-cuda:0}"
+read -r -a EXTRA_ARGS <<< "${EXTRA_ARGS:-}"
 RUN_DIR=""
 TRAIN_LOG=""
 
@@ -174,6 +178,9 @@ echo " Tgt:       ${TGT_PROMPT}"
 echo " Load from: ${LOAD_DIR}"
 echo " GPUs:      ${CUDA_VISIBLE_DEVICES} (diffusion model on ${DC_DEVICE})"
 print_voxel_config
+if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
+    echo " Overrides of the values above: ${EXTRA_ARGS[*]}"
+fi
 echo "============================================"
 
 if [ ! -f "${DATA_DIR}/transforms.json" ]; then
@@ -203,6 +210,7 @@ CMD=(ns-train "${METHOD}" \
     --pipeline.dc.guidance-scale 7.5 \
     --pipeline.dc-device "${DC_DEVICE}" \
     --pipeline.dc.sd-pretrained-model-or-path timbrooks/instruct-pix2pix \
+    "${EXTRA_ARGS[@]}" \
     pipeline.datamanager:"${DM_CONFIG}" \
     --pipeline.datamanager.dataparser.downscale-factor "${DOWN_SCALE}")
 

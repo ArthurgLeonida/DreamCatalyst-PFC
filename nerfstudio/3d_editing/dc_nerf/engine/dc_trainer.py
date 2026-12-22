@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Type
@@ -49,6 +50,24 @@ class DCTrainer(Trainer):
             "url": wandb.run.url,
         }
         (self.base_dir / "wandb_run.json").write_text(json.dumps(metadata, indent=2))
+
+    def _start_edit_timer(self, step: int) -> None:
+        if getattr(self, "_edit_start", None) is None:
+            self._edit_start = time.perf_counter()
+
+    def _write_edit_time(self, step: int) -> None:
+        """Save the wall-clock time of the editing loop (edit_time.json).
+
+        From the first iteration to the end of the last one, with logging and
+        checkpoint saving, without model loading and image export.
+        """
+        torch.cuda.synchronize()
+        seconds = time.perf_counter() - self._edit_start
+        iterations = self.config.max_num_iterations
+        report = {"seconds": round(seconds, 1), "iterations": iterations,
+                  "seconds_per_iteration": round(seconds / iterations, 4)}
+        (self.base_dir / "edit_time.json").write_text(json.dumps(report, indent=2))
+        print(f"[edit time] {json.dumps(report)}")
 
     def _write_gpu_memory_report(self, step: int) -> None:
         """Print and save the peak memory of every visible GPU (gpu_memory.json).
@@ -117,6 +136,18 @@ class DCTrainer(Trainer):
         self.callbacks = self.pipeline.get_training_callbacks(
             TrainingCallbackAttributes(
                 optimizers=self.optimizers, grad_scaler=self.grad_scaler, pipeline=self.pipeline, trainer=self
+            )
+        )
+        self.callbacks.append(
+            TrainingCallback(
+                where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
+                func=self._start_edit_timer,
+            )
+        )
+        self.callbacks.append(
+            TrainingCallback(
+                where_to_run=[TrainingCallbackLocation.AFTER_TRAIN],
+                func=self._write_edit_time,
             )
         )
         # Before the image export below, so the peaks are those of the editing itself.

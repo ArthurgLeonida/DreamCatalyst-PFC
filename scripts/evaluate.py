@@ -1749,6 +1749,7 @@ def load_pipeline_from_experiment(config_path, device, disable_wandb_during_load
 def render_all_views(
     config_path,
     device,
+    split="train",
     disable_wandb_during_load=True,
     compute_mask_variance=True,
     mask_variance_image_max_side=128,
@@ -1758,7 +1759,8 @@ def render_all_views(
     mask_variance_bbox_min=None,
     mask_variance_bbox_max=None,
 ):
-    """Load an edited nerfstudio checkpoint and render all training views.
+    """Load an edited nerfstudio checkpoint and render every view of a split:
+    "train" (the cameras that supervised the edit) or "test" (held out).
     Returns list of (rendered_image_tensor, gt_image_tensor) pairs.
     rendered images are [1,C,H,W] in [0,1].
     """
@@ -1774,7 +1776,8 @@ def render_all_views(
     image_names = []
     mask_variance_samples = []
 
-    dataset = pipeline.datamanager.train_dataset
+    datamanager = pipeline.datamanager
+    dataset = datamanager.eval_dataset if split == "test" else datamanager.train_dataset
 
     for i in range(len(dataset)):
         camera = dataset.cameras[i : i + 1].to(device)
@@ -1830,6 +1833,7 @@ def evaluate_experiment(
     tgt_prompt,
     output_dir,
     device="cuda",
+    split="train",
     log_wandb=False,
     wandb_run_id=None,
     wandb_dir=None,
@@ -1856,6 +1860,11 @@ def evaluate_experiment(
     """Run full evaluation on a single experiment."""
     config_path = Path(config_path)
     output_dir = Path(output_dir)
+    if split != "train" and (log_wandb or output_dir.resolve() == config_path.parent.resolve()):
+        raise ValueError(
+            "Held-out scores would overwrite the training-view scores: "
+            "use another --output-dir and no --log-wandb"
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "rendered").mkdir(exist_ok=True)
 
@@ -1863,6 +1872,7 @@ def evaluate_experiment(
     rendered_images, gt_images, image_names, config, mask_variance_metrics = render_all_views(
         config_path,
         device,
+        split=split,
         disable_wandb_during_load=True,
         compute_mask_variance=compute_mask_variance,
         mask_variance_image_max_side=mask_variance_image_max_side,
@@ -2055,6 +2065,7 @@ def evaluate_experiment(
         "config": str(config_path),
         "src_prompt": src_prompt,
         "tgt_prompt": tgt_prompt,
+        "split": split,
         "num_views": num_views,
         "metrics": {
             "CLIP_text_sim": {
@@ -2241,6 +2252,14 @@ def main():
     eval_parser.add_argument("--tgt-prompt", type=str, required=True, help="Target prompt")
     eval_parser.add_argument("--output-dir", type=str, required=True, help="Output directory for results")
     eval_parser.add_argument("--device", type=str, default="cuda", help="Device to use")
+    eval_parser.add_argument(
+        "--split",
+        type=str,
+        default="train",
+        choices=["train", "test"],
+        help="Cameras to score: 'train' (default, the ones that supervised the "
+             "edit) or 'test' (the 10%% held out by the data parser).",
+    )
     eval_parser.add_argument("--log-wandb", action="store_true", help="Log evaluation metrics to Weights & Biases")
     eval_parser.add_argument("--wandb-run-id", type=str, default=None, help="Attach metrics to an existing WandB run id")
     eval_parser.add_argument("--wandb-dir", type=str, default=None, help="Directory containing local WandB run files")
@@ -2462,6 +2481,7 @@ def main():
             args.tgt_prompt,
             args.output_dir,
             args.device,
+            split=args.split,
             log_wandb=args.log_wandb,
             wandb_run_id=args.wandb_run_id,
             wandb_dir=args.wandb_dir,

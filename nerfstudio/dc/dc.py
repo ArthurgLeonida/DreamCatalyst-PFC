@@ -6,14 +6,14 @@ image helpers at the end of the file. Everything else implements the method of
 the paper. One ``DC.__call__`` is one editing iteration on one view:
 
   1. IP2P noise predictions for the current render (target) and the source.
-  2. Localization masks, from those clean predictions (before amplification):
+  2. Amplification of the target prediction only: adaptive TAG and scheduled STG.
+  3. Localization masks, from the clean predictions of step 1, not the amplified one:
        S      target-instruction mask: where the instruction, applied to the
               current render, still differs from reconstructing the source
        S_src  source-instruction mask: the same contrast on the source image,
               computed once per view
        A      cross-attention mask of the edit tokens
        M      = max(S * A, min(S, S_src)), plus optional voxel-cache support
-  3. Amplification of the target prediction only: adaptive TAG and scheduled STG.
   4. Gradient = w_DDS * M * (eps_tgt - eps_src)                (localized DDS)
               + e^t * (psi + w_out (1 - s)(1 - P)) * (z - z_src)      (preservation)
               + latent-mean anchor.
@@ -26,7 +26,7 @@ upstream DreamCatalyst (the "dc baseline" values listed there).
 
 from dataclasses import dataclass, field
 import math
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 import numpy as np
 import torch
@@ -144,6 +144,22 @@ class DCConfig:
     outside_mask_anchor_edit_release: bool = False
     # Per-channel latent-mean anchor. 0.0 disables it.
     latent_mean_anchor_weight: float = 0.005
+
+    # ------------------------------------------------------------------
+    # Ablation switches (scripts/revision_queue.py). The defaults are the method.
+    # ------------------------------------------------------------------
+    # What S is read from. "demand": the instruction contrast. "amplified": the
+    # contrast plus what TAG and STG add to the prediction. "delta": the whole
+    # DDS delta, demand and displacement.
+    self_mask_source: Literal["demand", "amplified", "delta"] = "demand"
+    # False: M = S * A, without the floor min(S, S_src).
+    agreement_floor_enabled: bool = True
+    # False: s = 0 in the anchor and in the STG scale (s is still logged).
+    edit_strength_adaptation_enabled: bool = True
+    # True: P = M_internal alone, without S_src.
+    outside_mask_anchor_edit_mask_only: bool = False
+    # False: G = 1 in the voxel-cache fusion.
+    cache_gate_enabled: bool = True
 
     def __post_init__(self):
         self.validate()
@@ -440,12 +456,16 @@ class DC(object):
         if ca_mask is not None:
             ca_mask = _match_mask_shape(ca_mask, self_mask.shape[-2:])
             hybrid = (self_mask * ca_mask).clamp(0.0, 1.0)
-            internal = torch.maximum(hybrid, torch.minimum(self_mask, source_mask)).clamp(0.0, 1.0)
+            internal = hybrid
+            if self.config.agreement_floor_enabled:
+                internal = torch.maximum(hybrid, torch.minimum(self_mask, source_mask)).clamp(0.0, 1.0)
             veto_floor_addition = (internal - hybrid).clamp_min(0.0).detach()
 
         preservation = source_mask
         if self.config.outside_mask_anchor_edit_release:
             preservation = torch.maximum(source_mask, internal)
+        if self.config.outside_mask_anchor_edit_mask_only:
+            preservation = internal
 
         return LocalizationMasks(
             self_mask=self_mask,
@@ -478,6 +498,8 @@ class DC(object):
 
         ca_mask = masks.ca_mask.clamp(0.0, 1.0) if masks.ca_mask is not None else None
         gate = compute_cache_gate(ca_mask, masks.self_mask.clamp(0.0, 1.0))
+        if not self.config.cache_gate_enabled:
+            gate = torch.ones_like(gate)
         blend = min(max(float(cache_blend), 0.0), 1.0)
 
         fused = mask + (blend * confidence) * gate * (cache_mask - mask).clamp_min(0.0)
@@ -659,13 +681,33 @@ class DC(object):
         eps_tgt_raw = self._ip2p_guidance(tgt_text, tgt_image, tgt_uncond, use_text=True).detach().clone()
         eps_src = self._ip2p_guidance(src_text, src_image, src_uncond, use_text=False).detach().clone()
 
-        # 2. Localization, from the clean predictions (TAG/STG would otherwise
+        # 2. Amplify the target prediction; the source prediction stays as is.
+        edit_strength = compute_edit_strength(eps_tgt_raw, eps_src)
+        applied_strength = edit_strength if self.config.edit_strength_adaptation_enabled else 0.0
+        stg_scale = compute_stg_scale(
+            base_scale=self.config.stg_scale,
+            iteration=iteration,
+            max_iteration=self.max_iteration,
+            start_ratio=self.config.stg_schedule_start_ratio,
+            end_ratio=self.config.stg_schedule_end_ratio,
+            bump_peak_ratio=self.config.stg_bump_peak_ratio,
+            current_edit_strength=applied_strength,
+        )
+        eps_tgt, stg_term = self._guided_target_prediction(
+            eps_tgt_raw, noisy_tgt, eta_tag_current, stg_scale, tgt_model_input, tgt_text_embeddings, t
+        )
+
+        # 3. Localization, from the clean predictions (TAG/STG would otherwise
         #    feed their own amplification back into the masks).
         masks = None
         if self.config.localization_enabled:
-            target_relevance = (
-                tgt_text.detach().float() - tgt_image.detach().float()
-            ).norm(dim=1, keepdim=True)
+            relevance_vector = tgt_text.detach().float() - tgt_image.detach().float()
+            if self.config.self_mask_source == "amplified":
+                added = (eps_tgt - eps_tgt_raw).detach().float()
+                relevance_vector = self.config.guidance_scale * relevance_vector + added
+            elif self.config.self_mask_source == "delta":
+                relevance_vector = (eps_tgt_raw - eps_src).float()
+            target_relevance = relevance_vector.norm(dim=1, keepdim=True)
             masks = self._localization_masks(target_relevance, ca_mask, src_x0, src_encoded, current_spot)
             if external_grad_mask is not None:
                 masks.final = self._fuse_voxel_cache(
@@ -675,21 +717,6 @@ class DC(object):
                     external_grad_mask_confidence,
                     external_mask_blend,
                 )
-
-        # 3. Amplify the target prediction; the source prediction stays as is.
-        edit_strength = compute_edit_strength(eps_tgt_raw, eps_src)
-        stg_scale = compute_stg_scale(
-            base_scale=self.config.stg_scale,
-            iteration=iteration,
-            max_iteration=self.max_iteration,
-            start_ratio=self.config.stg_schedule_start_ratio,
-            end_ratio=self.config.stg_schedule_end_ratio,
-            bump_peak_ratio=self.config.stg_bump_peak_ratio,
-            current_edit_strength=edit_strength,
-        )
-        eps_tgt, stg_term = self._guided_target_prediction(
-            eps_tgt_raw, noisy_tgt, eta_tag_current, stg_scale, tgt_model_input, tgt_text_embeddings, t
-        )
 
         # 4. Gradient: localized DDS delta + preservation + latent-mean anchor.
         edit_mask = masks.final if masks is not None else None
@@ -702,7 +729,7 @@ class DC(object):
             psi=self.config.psi,
             preservation_mask=preservation_mask,
             outside_mask_anchor_weight=self.config.outside_mask_anchor_weight,
-            edit_strength=edit_strength,
+            edit_strength=applied_strength,
         )
         w_DDS = self.config.delta + self.config.gamma * (t_normalized ** (1/math.e))
         grad = (
