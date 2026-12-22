@@ -44,16 +44,18 @@ OOM_PAUSE_MINUTES = 15  # a GPU is left alone this long after an out-of-memory e
 LAUNCH_GAP_MINUTES = 10  # between two of our launches on one GPU
 MIN_DISK_GB = 20
 
-# name: (scene, source prompt, instruction, reconstruction). As in docs/configs/COMMANDS.txt.
+# name: (scene, source prompt, instruction, reconstruction, image downscale), as
+# recorded in the config.yml of the existing runs. The downscale must be that of
+# the reconstruction.
 EDITS = {
     "cake": ("cake", "a red velvet cake", "Make it chocolate cake",
-             "outputs/cake/nerfacto/2026-09-18_010448/nerfstudio_models/"),
+             "outputs/cake/nerfacto/2026-09-18_010448/nerfstudio_models/", 4),
     "fangzhou": ("fangzhou", "a photo of a face", "Put a knight's helmet on him",
-                 "outputs/fangzhou/nerfacto/2026-05-29_233209/nerfstudio_models/"),
+                 "outputs/fangzhou/nerfacto/2026-05-29_233209/nerfstudio_models/", 1),
     "clown": ("person", "a photo of a person", "Turn him into a clown",
-              "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/"),
+              "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/", 1),
     "st": ("person", "a photo of a person", "Turn him into a Storm Trooper",
-           "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/"),
+           "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/", 1),
 }
 
 # Overrides of method_config.py, which holds the final 3D configuration.
@@ -221,7 +223,7 @@ def check_setup(jobs):
     if changed:
         problems.append(f"uncommitted changes in the code:\n{changed}")
     for edit in sorted({job["edit"] for job in jobs}):
-        scene, _, _, load_dir = EDITS[edit]
+        scene, _, _, load_dir, _ = EDITS[edit]
         for path in (REPO / load_dir, REPO / "data" / f"{scene}_processed" / "transforms.json"):
             if not path.exists():
                 problems.append(f"missing: {path}")
@@ -231,7 +233,7 @@ def check_setup(jobs):
 
 def launch(job, gpu, attempt):
     name = job["name"]
-    scene, src_prompt, tgt_prompt, load_dir = EDITS[job["edit"]]
+    scene, src_prompt, tgt_prompt, load_dir, downscale = EDITS[job["edit"]]
     to_evaluate = unevaluated_dir(name)
     if to_evaluate is not None:
         command = ["python", "scripts/evaluate.py", "eval", "--config", str(to_evaluate / "config.yml"),
@@ -239,7 +241,8 @@ def launch(job, gpu, attempt):
                    "--output-dir", str(to_evaluate), "--log-wandb",
                    "--wandb-dir", str(OUTPUTS / name / "dc" / "wandb")]
     else:
-        command = ["bash", "scripts/edit.sh", scene, src_prompt, tgt_prompt, load_dir, str(ITERATIONS), "nerf"]
+        command = ["bash", "scripts/edit.sh", scene, src_prompt, tgt_prompt, load_dir,
+                   str(ITERATIONS), "nerf", str(downscale)]
     environment = {
         **os.environ,
         "CUDA_DEVICE_ORDER": "PCI_BUS_ID",  # the numbering of nvidia-smi
