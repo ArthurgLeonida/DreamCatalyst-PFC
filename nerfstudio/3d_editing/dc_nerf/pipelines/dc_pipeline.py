@@ -585,8 +585,9 @@ class DCPipeline(ModifiedVanillaPipeline):
                 "dc_debug/voxel_mean_accumulation": float(accumulation.float().mean()),
             }
             if self.mask_voxel_cache is not None:
-                bbox_lo = self.mask_voxel_cache.bbox_min
-                bbox_hi = self.mask_voxel_cache.bbox_max
+                # The points sit on dc_device, the cache on the NeRF's device.
+                bbox_lo = self.mask_voxel_cache.bbox_min.to(points.device)
+                bbox_hi = self.mask_voxel_cache.bbox_max.to(points.device)
                 norm = (points - bbox_lo) / (bbox_hi - bbox_lo).clamp_min(1e-8)
                 inside = ((norm >= 0.0) & (norm < 1.0)).all(dim=-1).float().mean()
                 payload["dc_debug/voxel_pure_in_bbox_frac"] = float(inside)

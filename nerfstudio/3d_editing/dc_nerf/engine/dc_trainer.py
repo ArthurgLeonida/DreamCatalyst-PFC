@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Type
 
+import torch
 from nerfstudio.engine.callbacks import (TrainingCallback,
                                          TrainingCallbackAttributes,
                                          TrainingCallbackLocation)
@@ -48,6 +49,23 @@ class DCTrainer(Trainer):
             "url": wandb.run.url,
         }
         (self.base_dir / "wandb_run.json").write_text(json.dumps(metadata, indent=2))
+
+    def _write_gpu_memory_report(self, step: int) -> None:
+        """Print and save the peak memory of every visible GPU (gpu_memory.json).
+
+        Nerfstudio's own "GPU Memory" entry covers the current device only, so it
+        misses the diffusion model when dc_device is another GPU.
+        """
+        report = {}
+        for index in range(torch.cuda.device_count()):
+            report[f"cuda:{index}"] = {
+                "name": torch.cuda.get_device_name(index),
+                "peak_allocated_gb": round(torch.cuda.max_memory_allocated(index) / 1024**3, 2),
+                "peak_reserved_gb": round(torch.cuda.max_memory_reserved(index) / 1024**3, 2),
+                "total_gb": round(torch.cuda.get_device_properties(index).total_memory / 1024**3, 2),
+            }
+        (self.base_dir / "gpu_memory.json").write_text(json.dumps(report, indent=2))
+        print(f"[gpu memory] {json.dumps(report)}")
 
     def setup(self, test_mode: Literal["test", "val", "inference"] = "val"):
         self.pipeline = self.config.pipeline.setup(
@@ -99,6 +117,13 @@ class DCTrainer(Trainer):
         self.callbacks = self.pipeline.get_training_callbacks(
             TrainingCallbackAttributes(
                 optimizers=self.optimizers, grad_scaler=self.grad_scaler, pipeline=self.pipeline, trainer=self
+            )
+        )
+        # Before the image export below, so the peaks are those of the editing itself.
+        self.callbacks.append(
+            TrainingCallback(
+                where_to_run=[TrainingCallbackLocation.AFTER_TRAIN],
+                func=self._write_gpu_memory_report,
             )
         )
         # save images after training.

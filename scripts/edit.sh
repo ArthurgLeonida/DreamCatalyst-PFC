@@ -6,6 +6,9 @@ set -euo pipefail
 #
 # Runtime knobs kept here:
 #   RUN_NAME, PROJECT_NAME, VIS_MODE, EVAL_AFTER_EDIT, EVAL_DEVICE, CUDA_VISIBLE_DEVICES, SEED
+#   DC_DEVICE  device of the diffusion model (default cuda:0, the NeRF's own GPU).
+#              DC_DEVICE=cuda:1 splits one run over two GPUs: NeRF on the first
+#              visible one, diffusion model on the second.
 #
 # Method knobs live in:
 #   nerfstudio/dc/method_config.py
@@ -25,6 +28,7 @@ EXPERIMENT_NAME="${RUN_NAME:-${SCENE}_dc_edit}"
 EVAL_AFTER_EDIT="${EVAL_AFTER_EDIT:-1}"
 EVAL_DEVICE="${EVAL_DEVICE:-cuda}"
 SEED="${SEED:-42}"
+DC_DEVICE="${DC_DEVICE:-cuda:0}"
 RUN_DIR=""
 TRAIN_LOG=""
 
@@ -44,6 +48,10 @@ case "${REP}" in
         exit 1
         ;;
 esac
+
+if [ "${DC_DEVICE}" != "cuda:0" ]; then
+    NUM_GPUS=2
+fi
 
 BASE_OUTPUT_DIR="outputs/${EXPERIMENT_NAME}/${METHOD}"
 TRAIN_WANDB_DIR=""
@@ -164,7 +172,7 @@ echo " Downscale: ${DOWN_SCALE}"
 echo " Src:       ${SRC_PROMPT}"
 echo " Tgt:       ${TGT_PROMPT}"
 echo " Load from: ${LOAD_DIR}"
-echo " GPUs:      ${CUDA_VISIBLE_DEVICES}"
+echo " GPUs:      ${CUDA_VISIBLE_DEVICES} (diffusion model on ${DC_DEVICE})"
 print_voxel_config
 echo "============================================"
 
@@ -193,7 +201,7 @@ CMD=(ns-train "${METHOD}" \
     --pipeline.dc.tgt-prompt "${TGT_PROMPT}" \
     --pipeline.dc.max-iteration "${MAX_ITERS}" \
     --pipeline.dc.guidance-scale 7.5 \
-    --pipeline.dc-device "cuda:0" \
+    --pipeline.dc-device "${DC_DEVICE}" \
     --pipeline.dc.sd-pretrained-model-or-path timbrooks/instruct-pix2pix \
     pipeline.datamanager:"${DM_CONFIG}" \
     --pipeline.datamanager.dataparser.downscale-factor "${DOWN_SCALE}")

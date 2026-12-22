@@ -207,7 +207,10 @@ class DC(object):
         config.validate()
         self.device = torch.device(config.device)
 
-        self.pipe = DiffusionPipeline.from_pretrained(config.sd_pretrained_model_or_path).to(self.device)
+        # The pipeline stays on the CPU: only its text encoder and VAE are used,
+        # and its own UNet and safety checker would occupy GPU memory for nothing
+        # (the UNet that runs is the CustomUNet2DConditionModel below).
+        self.pipe = DiffusionPipeline.from_pretrained(config.sd_pretrained_model_or_path)
 
         self.scheduler = DDIMScheduler.from_config(self.pipe.scheduler.config)
         self.scheduler.set_timesteps(config.num_inference_steps)
@@ -218,8 +221,8 @@ class DC(object):
             subfolder="unet"
         ).to(self.device)
         self.tokenizer = self.pipe.tokenizer
-        self.text_encoder = self.pipe.text_encoder
-        self.vae = self.pipe.vae
+        self.text_encoder = self.pipe.text_encoder.to(self.device)
+        self.vae = self.pipe.vae.to(self.device)
 
         self.unet.requires_grad_(False)
         self.text_encoder.requires_grad_(False)
@@ -255,6 +258,7 @@ class DC(object):
     # IP2P predictions
     # ------------------------------------------------------------------
 
+    @torch.no_grad()
     def _ip2p_unet(self, latents_noisy, cond_text_embedding, src_encoded, t, ca_token_indices=None):
         """One UNet pass on the IP2P batch [text + image, image only, unconditional].
 
@@ -262,6 +266,10 @@ class DC(object):
         ca_mask). The model input and text embeddings are reused by the STG weak
         pass; ca_mask is the cross-attention mask A when ``ca_token_indices`` is
         given, else None.
+
+        No autograd graph: score distillation never differentiates through the
+        UNet (every output is used detached), and ``latents_noisy`` carries the
+        render's graph, so recording one would keep all UNet activations in memory.
         """
         uncond_embedding = self.null_text_feature
         text_embeddings = torch.cat([cond_text_embedding, uncond_embedding, uncond_embedding], dim=0)
@@ -710,6 +718,10 @@ class DC(object):
         if self.use_wandb and step % self.config.log_step == 0:
             _, pred_x0_tgt = self.compute_posterior_mean(noisy_tgt, eps_tgt, t, t_prev)
             _, pred_x0_src = self.compute_posterior_mean(noisy_src, eps_src, t, t_prev)
+            # Logging only: no autograd graph through the VAE decoder.
+            with torch.no_grad():
+                pred_x0_tgt_image = self.decode_latent(pred_x0_tgt)
+                pred_x0_src_image = self.decode_latent(pred_x0_src)
             log_dc_debug_to_wandb(
                 step=step,
                 current_spot=current_spot,
@@ -724,8 +736,8 @@ class DC(object):
                 eps_src=eps_src,
                 eps_tgt_for_grad=eps_tgt_for_grad,
                 grad=grad,
-                pred_x0_tgt=self.decode_latent(pred_x0_tgt),
-                pred_x0_src=self.decode_latent(pred_x0_src),
+                pred_x0_tgt=pred_x0_tgt_image,
+                pred_x0_src=pred_x0_src_image,
                 tensor_to_pil_fn=tensor_to_pil,
                 resize_image_fn=resize_image,
                 masks=masks,
