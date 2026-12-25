@@ -56,7 +56,26 @@ EDITS = {
               "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/", 1),
     "st": ("person", "a photo of a person", "Turn him into a Storm Trooper",
            "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/", 1),
+    "elf": ("face", "a photo of a face", "Turn him into the Tolkien Elf",
+            "outputs/face/nerfacto/2026-04-24_051505/nerfstudio_models/", 2),
+    "skull": ("face", "a photo of a face", "Turn his face into a skull",
+              "outputs/face/nerfacto/2026-04-24_051505/nerfstudio_models/", 2),
+    "yuseungBatman": ("yuseung", "a photo of a man", "Turn him into a Batman",
+                      "outputs/yuseung/nerfacto/2026-05-29_232646/nerfstudio_models/", 1),
+    "yuseungJoker": ("yuseung", "a photo of a man", "Turn him into a Joker",
+                     "outputs/yuseung/nerfacto/2026-05-29_232646/nerfstudio_models/", 1),
+    # The existing runs have this curly apostrophe, which changes the tokens.
+    "yuseungSM": ("yuseung", "a photo of a man", "Turn him into a Marvel\u2019s Spider-Man",
+                  "outputs/yuseung/nerfacto/2026-05-29_232646/nerfstudio_models/", 1),
+    "sunglass": ("person", "a photo of a person", "Wear him a sunglass",
+                 "outputs/person/nerfacto/2026-04-24_051553/nerfstudio_models/", 1),
+    "bear": ("bear", "a photo of a bear statue", "Turn the bear statue into a panda",
+             "outputs/bear/nerfacto/2026-04-24_051507/nerfstudio_models/", 2),
+    "bearSkull": ("bear", "a photo of a bear statue", "Turn the bear statue into a skull bear",
+                  "outputs/bear/nerfacto/2026-04-24_051507/nerfstudio_models/", 2),
 }
+# Every group except "baseline" runs on these four only.
+ABLATION_EDITS = ("cake", "fangzhou", "clown", "st")
 
 # Overrides of method_config.py, which holds the final 3D configuration.
 PART1 = {"mask-voxel-cache-enabled": False}
@@ -78,8 +97,9 @@ VARIANTS = [
     ("reference", "dc", BASELINE),
     ("reference", "ours2d", PART1),
     ("reference", "ours3d", {}),
-    # DreamCatalyst with a higher preservation weight (0.075 is "dc").
-    ("psi", "psi0.15", {**BASELINE, "dc.psi": 0.15}),
+    # DreamCatalyst with psi = 0.15: a second baseline, so it runs on all twelve edits.
+    ("baseline", "psi0.15", {**BASELINE, "dc.psi": 0.15}),
+    # The rest of the preservation-weight sweep (0.075 is "dc").
     ("psi", "psi0.25", {**BASELINE, "dc.psi": 0.25}),
     ("psi", "psi0.325", {**BASELINE, "dc.psi": 0.325}),
     # DreamCatalyst + target-instruction mask on the DDS delta.
@@ -108,20 +128,22 @@ GROUPS = list(dict.fromkeys(group for group, _, _ in VARIANTS))
 
 
 def build_jobs(groups, repeats):
-    """All runs in launch order: every variant once, then the second repetitions..."""
+    """All runs in launch order: the "baseline" group with all its repetitions, then
+    every other variant once, then their second repetitions..."""
     jobs = []
     for repeat in range(1, repeats + 1):
         for group, variant, overrides in VARIANTS:
             # Three runs of each reference configuration exist already.
             if group not in groups or (group == "reference" and repeat > 1):
                 continue
-            for edit in EDITS:
+            for edit in EDITS if group == "baseline" else ABLATION_EDITS:
                 jobs.append({
                     "name": f"rev_{edit}_{variant}_r{repeat}",
                     "group": group,
                     "edit": edit,
                     "args": " ".join(f"--pipeline.{key} {value}" for key, value in overrides.items()),
                 })
+    jobs.sort(key=lambda job: job["group"] != "baseline")  # stable: keeps the order above
     return jobs
 
 
