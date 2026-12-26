@@ -74,8 +74,9 @@ EDITS = {
     "bearSkull": ("bear", "a photo of a bear statue", "Turn the bear statue into a skull bear",
                   "outputs/bear/nerfacto/2026-04-24_051507/nerfstudio_models/", 2),
 }
-# Every group except "baseline" runs on these four only.
+# The groups below run on all twelve edits, every other group on these four only.
 ABLATION_EDITS = ("cake", "fangzhou", "clown", "st")
+ALL_EDITS_GROUPS = ("baseline", "mask", "reduced")
 
 # Overrides of method_config.py, which holds the final 3D configuration.
 PART1 = {"mask-voxel-cache-enabled": False}
@@ -104,6 +105,13 @@ VARIANTS = [
     ("psi", "psi0.325", {**BASELINE, "dc.psi": 0.325}),
     # DreamCatalyst + target-instruction mask on the DDS delta.
     ("mask", "dcmask", {**BASELINE, "dc.source-blend-localization-enabled": True}),
+    # Part 1 reduced to the source blend with S, the anchor on S_src, and STG. The
+    # agreement floor and the anchor release need the attention mask, so they go with it.
+    ("reduced", "reduced", {**PART1, "dc.eta-tag": 1.0,
+                            "dc.cross-attention-mask-enabled": False,
+                            "dc.outside-mask-anchor-edit-release": False,
+                            "dc.latent-mean-anchor-weight": 0.0,
+                            "dc.edit-strength-adaptation-enabled": False}),
     # Part 1 without one component.
     ("components", "noTAG", {**PART1, "dc.eta-tag": 1.0}),
     ("components", "noSTG", {**PART1, "dc.stg-scale": 0.0}),
@@ -128,22 +136,22 @@ GROUPS = list(dict.fromkeys(group for group, _, _ in VARIANTS))
 
 
 def build_jobs(groups, repeats):
-    """All runs in launch order: the "baseline" group with all its repetitions, then
-    every other variant once, then their second repetitions..."""
+    """All runs in launch order: the groups on all twelve edits with all their repetitions,
+    then every other variant once, then their second repetitions..."""
     jobs = []
     for repeat in range(1, repeats + 1):
         for group, variant, overrides in VARIANTS:
             # Three runs of each reference configuration exist already.
             if group not in groups or (group == "reference" and repeat > 1):
                 continue
-            for edit in EDITS if group == "baseline" else ABLATION_EDITS:
+            for edit in EDITS if group in ALL_EDITS_GROUPS else ABLATION_EDITS:
                 jobs.append({
                     "name": f"rev_{edit}_{variant}_r{repeat}",
                     "group": group,
                     "edit": edit,
                     "args": " ".join(f"--pipeline.{key} {value}" for key, value in overrides.items()),
                 })
-    jobs.sort(key=lambda job: job["group"] != "baseline")  # stable: keeps the order above
+    jobs.sort(key=lambda job: job["group"] not in ALL_EDITS_GROUPS)  # stable: keeps the order above
     return jobs
 
 
