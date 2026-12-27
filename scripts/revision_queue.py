@@ -90,6 +90,16 @@ BASELINE = {
     "dc.eta-tag": 1.0,
     "dc.stg-scale": 0.0,
 }
+# Part 1 reduced to the source blend with S, the anchor on S_src, and STG. The
+# agreement floor and the anchor release need the attention mask, so they go with it.
+REDUCED = {
+    **PART1,
+    "dc.eta-tag": 1.0,
+    "dc.cross-attention-mask-enabled": False,
+    "dc.outside-mask-anchor-edit-release": False,
+    "dc.latent-mean-anchor-weight": 0.0,
+    "dc.edit-strength-adaptation-enabled": False,
+}
 
 # (group, variant, overrides), in order of priority.
 VARIANTS = [
@@ -105,13 +115,11 @@ VARIANTS = [
     ("psi", "psi0.325", {**BASELINE, "dc.psi": 0.325}),
     # DreamCatalyst + target-instruction mask on the DDS delta.
     ("mask", "dcmask", {**BASELINE, "dc.source-blend-localization-enabled": True}),
-    # Part 1 reduced to the source blend with S, the anchor on S_src, and STG. The
-    # agreement floor and the anchor release need the attention mask, so they go with it.
-    ("reduced", "reduced", {**PART1, "dc.eta-tag": 1.0,
-                            "dc.cross-attention-mask-enabled": False,
-                            "dc.outside-mask-anchor-edit-release": False,
-                            "dc.latent-mean-anchor-weight": 0.0,
-                            "dc.edit-strength-adaptation-enabled": False}),
+    ("reduced", "reduced", REDUCED),
+    # The reduced Part 1 without one of its three components.
+    ("reduced_parts", "reducedNoBlend", {**REDUCED, "dc.source-blend-localization-enabled": False}),
+    ("reduced_parts", "reducedNoAnchor", {**REDUCED, "dc.outside-mask-anchor-weight": 0.0}),
+    ("reduced_parts", "reducedNoSTG", {**REDUCED, "dc.stg-scale": 0.0}),
     # Part 1 without one component.
     ("components", "noTAG", {**PART1, "dc.eta-tag": 1.0}),
     ("components", "noSTG", {**PART1, "dc.stg-scale": 0.0}),
