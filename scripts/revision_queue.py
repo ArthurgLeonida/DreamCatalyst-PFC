@@ -120,6 +120,12 @@ VARIANTS = [
     ("reduced_parts", "reducedNoBlend", {**REDUCED, "dc.source-blend-localization-enabled": False}),
     ("reduced_parts", "reducedNoAnchor", {**REDUCED, "dc.outside-mask-anchor-weight": 0.0}),
     ("reduced_parts", "reducedNoSTG", {**REDUCED, "dc.stg-scale": 0.0}),
+    # The schedules, on the reduced Part 1: TAG added back as in Part 1 (eta goes from
+    # 1.19 to 1.11), TAG constant and about twice as strong, and STG constant with the
+    # same average over training as its bump (0.4 * 3.0).
+    ("schedules", "reducedTAG", {**REDUCED, "dc.eta-tag": 1.2}),
+    ("schedules", "reducedTAGflat1.3", {**REDUCED, "dc.eta-tag": 1.3, "dc.tag-schedule-enabled": False}),
+    ("schedules", "reducedSTGflat1.2", {**REDUCED, "dc.stg-scale": 1.2, "dc.stg-schedule-enabled": False}),
     # Part 1 without one component.
     ("components", "noTAG", {**PART1, "dc.eta-tag": 1.0}),
     ("components", "noSTG", {**PART1, "dc.stg-scale": 0.0}),

@@ -154,6 +154,11 @@ class DCConfig:
     self_mask_source: Literal["demand", "amplified", "delta"] = "demand"
     # False: M = S * A, without the floor min(S, S_src).
     agreement_floor_enabled: bool = True
+    # False: TAG keeps eta_tag at every timestep instead of annealing it.
+    tag_schedule_enabled: bool = True
+    # False: STG keeps stg_scale over the whole training instead of the bump
+    # (whose average over training is 0.4 * stg_scale with the settings above).
+    stg_schedule_enabled: bool = True
     # False: s = 0 in the anchor and in the STG scale (s is still logged).
     edit_strength_adaptation_enabled: bool = True
     # True: P = M_internal alone, without S_src.
@@ -657,7 +662,9 @@ class DC(object):
         # STG follows the iteration count before this step increments it.
         iteration = self.iteration
         self.iteration += 1
-        eta_tag_current = compute_tag_eta(self.config.eta_tag, t_normalized)
+        eta_tag_current = compute_tag_eta(
+            self.config.eta_tag, t_normalized, scheduled=self.config.tag_schedule_enabled
+        )
 
         # The same noise for both branches: DDS cancels it in eps_tgt - eps_src.
         noise = torch.randn_like(tgt_x0)
@@ -692,6 +699,7 @@ class DC(object):
             end_ratio=self.config.stg_schedule_end_ratio,
             bump_peak_ratio=self.config.stg_bump_peak_ratio,
             current_edit_strength=applied_strength,
+            scheduled=self.config.stg_schedule_enabled,
         )
         eps_tgt, stg_term = self._guided_target_prediction(
             eps_tgt_raw, noisy_tgt, eta_tag_current, stg_scale, tgt_model_input, tgt_text_embeddings, t

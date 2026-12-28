@@ -16,13 +16,16 @@ from typing import Optional
 import torch
 
 
-def compute_tag_eta(eta_max: float, t_normalized: float) -> float:
+def compute_tag_eta(eta_max: float, t_normalized: float, scheduled: bool = True) -> float:
     """Adaptive TAG strength: eta(t) = 1 + (eta_max - 1) * t^(1/e).
 
     Strongest at high noise and relaxing toward the identity (eta = 1) as the
     timestep anneals. The 1/e exponent is the one in DreamCatalyst's w_DDS, so
-    the two decay together. eta_max = 1 disables TAG.
+    the two decay together. eta_max = 1 disables TAG. ``scheduled=False`` (an
+    ablation) keeps eta_max at every timestep.
     """
+    if not scheduled:
+        return eta_max
     return 1.0 + (eta_max - 1.0) * t_normalized ** (1 / math.e)
 
 
@@ -51,6 +54,7 @@ def compute_stg_scale(
     end_ratio: float,
     bump_peak_ratio: float,
     current_edit_strength: float,
+    scheduled: bool = True,
 ) -> float:
     """STG scale for this iteration: a triangular bump times (1 - s).
 
@@ -59,13 +63,17 @@ def compute_stg_scale(
     start + bump_peak_ratio * (end - start), and falls back to zero at
     end_ratio, so the last stretch of training runs without STG. The result is
     multiplied by (1 - s): bold edits (high edit strength s) get less STG.
+    ``scheduled=False`` (an ablation) replaces the bump by the constant
+    ``base_scale``, over the whole training.
     """
     max_iteration = max(int(max_iteration), 1)
     progress = min(max(iteration / max_iteration, 0.0), 1.0)
     start_ratio = float(start_ratio)
     end_ratio = float(end_ratio)
 
-    if progress <= start_ratio or progress >= end_ratio or end_ratio <= start_ratio:
+    if not scheduled:
+        scale = float(base_scale)
+    elif progress <= start_ratio or progress >= end_ratio or end_ratio <= start_ratio:
         scale = 0.0
     else:
         peak_ratio = min(max(float(bump_peak_ratio), 0.0), 1.0)
