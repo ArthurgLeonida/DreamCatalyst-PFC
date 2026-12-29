@@ -37,7 +37,8 @@ STATE_FILE = QUEUE_DIR / "state.json"
 STOP_FILE = QUEUE_DIR / "STOP"
 
 ITERATIONS = 3000
-SEED = 42  # the seed of the existing runs
+SEED = 42  # the seed of every run outside the "seeds" group
+NEW_SEEDS = (43, 44)
 MAX_ERRORS = 2  # attempts of one run that end in an error other than out of memory
 MAX_OOM = 10
 OOM_PAUSE_MINUTES = 15  # a GPU is left alone this long after an out-of-memory error
@@ -146,12 +147,31 @@ VARIANTS = [
     ("cache", "blend1.0", {"mask-voxel-cache-max-blend": 1.0}),
     ("cache", "noGate", {"dc.cache-gate-enabled": False}),
 ]
-GROUPS = list(dict.fromkeys(group for group, _, _ in VARIANTS))
+# The group "seeds": the main comparison again with NEW_SEEDS, one seed after the other.
+# These runs are called rev_<edit>_<variant>_s<seed>_r<n>.
+SEED_VARIANTS = {
+    "dc": tuple(EDITS),
+    "psi0.15": tuple(EDITS),
+    "reduced": tuple(EDITS),
+    "reducedNoSTG": ABLATION_EDITS,
+}
+GROUPS = [*dict.fromkeys(group for group, _, _ in VARIANTS), "seeds"]
+
+
+def make_job(group, edit, variant, overrides, repeat, seed=SEED):
+    suffix = "" if seed == SEED else f"_s{seed}"
+    return {
+        "name": f"rev_{edit}_{variant}{suffix}_r{repeat}",
+        "group": group,
+        "edit": edit,
+        "seed": seed,
+        "args": " ".join(f"--pipeline.{key} {value}" for key, value in overrides.items()),
+    }
 
 
 def build_jobs(groups, repeats):
     """All runs in launch order: the groups on all twelve edits with all their repetitions,
-    then every other variant once, then their second repetitions..."""
+    then every other variant once, then their second repetitions..., then the other seeds."""
     jobs = []
     for repeat in range(1, repeats + 1):
         for group, variant, overrides in VARIANTS:
@@ -159,13 +179,17 @@ def build_jobs(groups, repeats):
             if group not in groups or (group == "reference" and repeat > 1):
                 continue
             for edit in EDITS if group in ALL_EDITS_GROUPS else ABLATION_EDITS:
-                jobs.append({
-                    "name": f"rev_{edit}_{variant}_r{repeat}",
-                    "group": group,
-                    "edit": edit,
-                    "args": " ".join(f"--pipeline.{key} {value}" for key, value in overrides.items()),
-                })
+                jobs.append(make_job(group, edit, variant, overrides, repeat))
     jobs.sort(key=lambda job: job["group"] not in ALL_EDITS_GROUPS)  # stable: keeps the order above
+    if "seeds" in groups:
+        overrides_of = {variant: overrides for _, variant, overrides in VARIANTS}
+        jobs += [
+            make_job("seeds", edit, variant, overrides_of[variant], repeat, seed)
+            for repeat in range(1, repeats + 1)
+            for seed in NEW_SEEDS
+            for variant, edits in SEED_VARIANTS.items()
+            for edit in edits
+        ]
     return jobs
 
 
@@ -292,7 +316,7 @@ def launch(job, gpu, attempt):
         "CUDA_DEVICE_ORDER": "PCI_BUS_ID",  # the numbering of nvidia-smi
         "CUDA_VISIBLE_DEVICES": str(gpu),
         "RUN_NAME": name,
-        "SEED": str(SEED),
+        "SEED": str(job["seed"]),
         "EXTRA_ARGS": job["args"],
     }
     log_path = QUEUE_DIR / "logs" / f"{name}.{attempt}.log"
@@ -411,7 +435,7 @@ def run_queue(jobs, gpus, need_gb, per_gpu, poll_seconds):
 
 def print_status(jobs):
     state = read_json(STATE_FILE, {})
-    print(f"{'run':<32}{'state':<14}{'GPU GB':>8}{'s/iter':>8}{'CLIP-dir-local':>16}{'Bg LPIPS':>10}{'SSIM':>8}")
+    print(f"{'run':<36}{'state':<14}{'GPU GB':>8}{'s/iter':>8}{'CLIP-dir-local':>16}{'Bg LPIPS':>10}{'SSIM':>8}")
     counts = {}
     for job in jobs:
         name = job["name"]
@@ -435,7 +459,7 @@ def print_status(jobs):
         else:
             status = "waiting"
         counts[kind] = counts.get(kind, 0) + 1
-        print(f"{name:<32}{status:<14}{values[0]:>8}{values[1]:>8}{values[2]:>16}{values[3]:>10}{values[4]:>8}")
+        print(f"{name:<36}{status:<14}{values[0]:>8}{values[1]:>8}{values[2]:>16}{values[3]:>10}{values[4]:>8}")
     print(", ".join(f"{count} {kind}" for kind, count in counts.items()))
 
 
@@ -459,7 +483,7 @@ def main():
 
     if args.command == "plan":
         for job in jobs:
-            print(f"{job['group']:<12}{job['name']:<32}{job['args']}")
+            print(f"{job['group']:<14}{job['name']:<36}seed {job['seed']}  {job['args']}")
         print(f"{len(jobs)} runs")
     elif args.command == "status":
         print_status(jobs)
