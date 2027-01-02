@@ -121,6 +121,11 @@ VARIANTS = [
     ("reduced_parts", "reducedNoBlend", {**REDUCED, "dc.source-blend-localization-enabled": False}),
     ("reduced_parts", "reducedNoAnchor", {**REDUCED, "dc.outside-mask-anchor-weight": 0.0}),
     ("reduced_parts", "reducedNoSTG", {**REDUCED, "dc.stg-scale": 0.0}),
+    # What controls the anchor of the reduced Part 1? The edit mask S in place of S_src, then no mask:
+    # one weight everywhere, 0.26 (the average of our anchor) and 0.15. The point 0.075 is reducedNoAnchor.
+    ("anchor", "reducedAnchorEditMask", {**REDUCED, "dc.outside-mask-anchor-edit-mask-only": True}),
+    ("anchor", "reducedUniform0.26", {**REDUCED, "dc.psi": 0.26, "dc.outside-mask-anchor-weight": 0.0}),
+    ("anchor", "reducedUniform0.15", {**REDUCED, "dc.psi": 0.15, "dc.outside-mask-anchor-weight": 0.0}),
     # The schedules, on the reduced Part 1: TAG added back as in Part 1 (eta goes from
     # 1.19 to 1.11), TAG constant and about twice as strong, and STG constant with the
     # same average over training as its bump (0.4 * 3.0).
