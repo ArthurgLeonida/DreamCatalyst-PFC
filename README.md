@@ -175,7 +175,11 @@ The gate `G` requires attention to confirm every addition, and `σ²_max = 0.02`
 
 ### Supported configurations
 
-The code reproduces exactly three configurations; nothing is tuned per scene.
+Nothing is tuned per scene.
+
+**Configuration of the paper (revised manuscript):** [`nerfstudio/dc/method_config_paper.py`](nerfstudio/dc/method_config_paper.py). It keeps the source blend with `S`, the outside anchor on `S_src` and STG, and leaves out TAG, the cross-attention mask, the anchor release, the latent-mean anchor, the `(1 − s)` weights and the voxel cache. Copy it over `method_config.py` to use it. Its header lists the changes that give DreamCatalyst, DreamCatalyst + mask, and the extended version with and without the cache. The ablation runs are listed in `scripts/revision_queue.py`.
+
+The results above and the rest of this README describe the earlier configurations, which are still the committed `method_config.py`:
 
 | Configuration | How to obtain it in `method_config.py` |
 |---|---|
